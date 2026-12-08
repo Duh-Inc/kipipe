@@ -1,4 +1,6 @@
 """Deterministic fixes applied before any model sees an error (HANDOFF problem 5). No KiCad needed."""
+import pytest
+
 from kipipe import kicad_lib as kl
 from kipipe.spec import pin_by_name
 
@@ -28,6 +30,14 @@ def test_ambiguous_or_unknown_names_are_left_for_the_designer():
     assert pin_by_name(PINS, "~") is None           # unnamed pins never match
 
 
+@pytest.fixture(autouse=True)
+def _fresh_index():
+    """The footprint-name index is cached; never let the fake libraries below leak into later tests."""
+    kl._footprint_names.cache_clear()
+    yield
+    kl._footprint_names.cache_clear()
+
+
 def _fp(d, name, pads):
     d.mkdir(parents=True, exist_ok=True)
     body = "\n".join(f'  (pad "{p}" smd rect (at 0 0) (size 1 1) (layers "F.Cu"))' for p in pads)
@@ -44,7 +54,6 @@ def _libs(tmp_path, monkeypatch):
     _fp(libs["Res"], "R_0805_2012Metric_ZZ", ["1", "2"])
     monkeypatch.setattr(kl, "footprint_libs", lambda: libs)
     kl._footprint_names.cache_clear()
-    kl.footprint_path.cache_clear() if hasattr(kl.footprint_path, "cache_clear") else None
 
 
 def test_footprint_moved_to_another_library_is_found(tmp_path, monkeypatch):
