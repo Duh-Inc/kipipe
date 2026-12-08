@@ -244,6 +244,58 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+SWITCHER_LIBS = ("Regulator_Switching:",)
+
+
+def switcher_rules(parts: dict, want: dict, pad_nums: dict, power_pins: dict, skip=()) -> list:
+    """Proximity rules for switching regulators, from the netlist alone (HANDOFF problem 9).
+
+    parts: {ref: Part}; want: {ref: spec component}; pad_nums: {ref: [pad number per geo pad]};
+    power_pins: {ref: [supply pin numbers]}; skip: refs that already have a rule (the designer's win).
+    For each IC whose symbol is in KiCad's Regulator_Switching library:
+    - the switch node is the IC net that reaches an inductor; the inductor, a diode or a capacitor on it go next
+      to the IC's pad on that net (the hot loop: keep it short);
+    - capacitors between a supply pin's net and ground go next to that pin (input caps).
+    Returns [(ref, target_ref, target_pad_index, max_mm, my_pad_index, why)]: 3 mm for the first part on a pad,
+    1.5 mm more for each further one. The placer drops a rule it cannot meet and says so."""
+    def nets_of(ref):
+        return [n for (n, _, _) in parts[ref].geo[0].pads]
+
+    def two_pin(ref, prefix):
+        return ref.rstrip("0123456789") == prefix and len(nets_of(ref)) == 2 and ref in parts
+
+    out, load, taken = [], {}, set(skip)
+    for ic, c in want.items():
+        if ic not in parts or not str(c.get("symbol", "")).startswith(SWITCHER_LIBS):
+            continue
+        ic_nets = nets_of(ic)
+        inductors = [r for r in parts if r not in taken and two_pin(r, "L") and set(nets_of(r)) & set(ic_nets)]
+        sw = {n for r in inductors for n in nets_of(r) if n in ic_nets and n and n.lstrip("/").upper() not in GROUND_NAMES}
+        supply = {n for i, n in enumerate(ic_nets) if n and pad_nums[ic][i] in power_pins.get(ic, [])
+                  and n.lstrip("/").upper() not in GROUND_NAMES} - sw
+
+        def pin(ref, net, why):
+            idx = ic_nets.index(net)
+            k = load.get((ic, idx), 0)
+            load[(ic, idx)] = k + 1
+            out.append((ref, ic, idx, 3.0 + 1.5 * k, nets_of(ref).index(net), why))
+            taken.add(ref)
+        for net in sorted(sw, key=str):
+            for r in sorted(parts, key=str):
+                if r in taken or r == ic or net not in nets_of(r):
+                    continue
+                if two_pin(r, "L") or two_pin(r, "D") or two_pin(r, "C"):
+                    pin(r, net, f"switch node {net}")
+        for net in sorted(supply, key=str):
+            for r in sorted(parts, key=str):
+                if r in taken or not two_pin(r, "C"):
+                    continue
+                ns = nets_of(r)
+                if net in ns and any(n and n.lstrip("/").upper() in GROUND_NAMES for n in ns):
+                    pin(r, net, f"input capacitor on {net}")
+    return out
+
+
 def _rings(cx, cy, g, steps):
     """Grid points around (cx, cy) nearest first, in exactly the order a stable sort of the whole
     (2 steps + 1)^2 grid by Manhattan distance gives, but one ring at a time, so a search that stops after a
