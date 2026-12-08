@@ -69,8 +69,11 @@ def parse_netlist(path):
         ts = find(c, "tstamps") or find(c, "tstamp")
         sp = find(c, "sheetpath")
         sheet_ts = str(find(sp, "tstamps")[1]) if sp and find(sp, "tstamps") else "/"
+        src = find(c, "libsource")
+        lib, part = (find(src, "lib"), find(src, "part")) if src else (None, None)
         comps.append({"ref": ref, "footprint": str(fp[1]) if fp else "", "value": str(val[1]) if val else "",
-                      "path": sheet_ts + (str(ts[1]) if ts else "")})
+                      "path": sheet_ts + (str(ts[1]) if ts else ""),
+                      "symbol": f"{lib[1]}:{part[1]}" if lib and part else ""})
     pin_net = {}
     nets = []
     for n in find_all(find(tree, "nets"), "net"):
