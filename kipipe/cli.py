@@ -407,6 +407,26 @@ def cmd_cache(a):
     return 0
 
 
+def cmd_routability(a):
+    from . import routability as ra
+    if a.calibrate:
+        c = ra.calibrate()
+        print(f"{c['samples']} past runs with a routability estimate ({c['passed']} routed, {c['failed']} left connections unrouted)")
+        print(f"threshold set to {c['threshold'] * 100:.1f}% ({c['note']})" if c.get("threshold") else f"threshold unchanged: {c['note']}")
+        return 0
+    if not a.board:
+        print("give a .kicad_pcb, or --calibrate")
+        return 2
+    r = ra.estimate(a.board, pitch_mm=a.pitch, plane_nets=a.plane or [])
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return 0
+    print(ra.summary(r))
+    print(f"board {r['board_mm'][0]} x {r['board_mm'][1]} mm, {r['copper_layers']} copper layers ({r['signal_layers']} for signals)")
+    print(ra.advice(r) or f"under the {r['threshold'] * 100:.0f}% threshold ({r['threshold_source']})")
+    return 1 if r["over"] else 0
+
+
 def cmd_usage(a):
     from .addons import usage
     s = usage.summary(a.days)
@@ -546,6 +566,14 @@ def main(argv=None):
     ca = sub.add_parser("cache", help="cached designs and routings that make reruns identical (show / clear)")
     ca.add_argument("action", choices=["show", "clear"], nargs="?", default="show")
     ca.set_defaults(fn=cmd_cache)
+
+    ro = sub.add_parser("routability", help="estimate whether a placed board will route, before routing it (no model)")
+    ro.add_argument("board", nargs="?", help="a placed .kicad_pcb")
+    ro.add_argument("--pitch", type=float, default=0.45, help="track width + clearance in mm (default 0.45)")
+    ro.add_argument("--plane", action="append", help="net carried by a plane layer (repeatable)")
+    ro.add_argument("--json", action="store_true")
+    ro.add_argument("--calibrate", action="store_true", help="set the threshold from your past runs")
+    ro.set_defaults(fn=cmd_routability)
 
     us = sub.add_parser("usage", help="model calls, time and reported cost by step and model")
     us.add_argument("--days", type=int, default=30)

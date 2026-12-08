@@ -28,6 +28,7 @@ Status words:
 | Board outline shapes (rect, rounded, circle, plus, hex, octagon, polygon) | works | |
 | Placer (floorplan regions, edge connectors, annealing) | works | |
 | Floorplan review by the model (flag `review`) | works | 1 model call |
+| Routability estimate before routing (pin density, wiring vs capacity, ratsnest crossings, suggested size) | built | `routability.py`, no model; never stops the run. Threshold is an uncalibrated default until `kipipe routability --calibrate` has 4+ past runs with a failure. Tested on hand-written boards only, not on a KiCad 10 run yet |
 | Freerouting autorouting | works | `kipipe fetch-router` |
 | IPC-2221 trace widths, auto-widen power nets (flag `ipc`) | works | `physics.py` |
 | Controlled-impedance RF widths from stackup (flag `rf`) | works | closed-form microstrip only |
@@ -144,7 +145,7 @@ Run them alone: `kipipe check <job or spec.json>`.
 - Web app (`kipipe serve`): request panel, grouped tabs (Circuit, Board, Understand, Toolbox), stage dots,
   preflight page, guide, compare runs, fetch by link. **works / built**
 - CLI: `serve`, `run`, `reroute`, `revise`, `lib`, `parts`, `check`, `addon`, `block`, `project`, `rules`,
-  `usage`, `config`, `cache`, `doctor`, `fetch-router`.
+  `usage`, `config`, `cache`, `routability`, `doctor`, `fetch-router`.
 - Your own add-ons: drop a `.py` in `~/.local/share/kipipe/addons/`.
 - Tests: `python3 -m pytest tests -q`.
 

@@ -1035,7 +1035,31 @@ class Pipeline:
             self.back_half()
         return self._execute(front)
 
+    def routability(self):
+        """Deterministic estimate before the router runs (see routability.py). It never stops the run: the router
+        is the real test. It records the numbers so `kipipe routability --calibrate` can learn the threshold from
+        which of your boards actually failed."""
+        from . import routability as ra
+        b = self.spec.get("board", {})
+        fab = FABS.get(b.get("fab") or "jlcpcb", FABS["jlcpcb"])
+        plane = self.pour_net() if ("pour" in self.o.flags and int(b.get("layers", 2)) >= 4) else None
+        try:
+            r = ra.estimate(self.path(".kicad_pcb"), pitch_mm=fab["track"] + fab["clear"], plane_nets=[plane] if plane else [])
+        except Exception as e:
+            self.stage("Routability", "skip", f"estimate failed: {str(e)[:160]}")
+            return
+        (self.dir / "out/routability.json").write_text(json.dumps(r, indent=1))
+        self.files["routability"] = "out/routability.json"
+        self.metrics["routability"] = r
+        self.log("  " + ra.summary(r))
+        if r["over"]:
+            self.log("  " + ra.advice(r))
+        self.stage("Routability", "warn" if r["over"] else "ok",
+                   f"{r['utilisation'] * 100:.0f}% of routing capacity, {r['pin_density']} pins/cm2/layer"
+                   + (f" (over {r['threshold'] * 100:.0f}%, {r['threshold_source']})" if r["over"] else ""))
+
     def back_half(self):
+        self.routability()
         self.route()
         drc_ok = self.drc()
         need_geo = bool({"ipc", "openems", "video", "inspect"} & self.o.flags)
