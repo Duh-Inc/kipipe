@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 from . import placer, sexpr
-from .routability import _child, _children, _f, _net_name, _rot
+from .routability import _child, _children, _f, _net_name, _rot, footprints, outline
 
 CONN = re.compile(r"^(J|P|CN|CON|USB|X)\d", re.I)
 
@@ -62,7 +62,7 @@ def _courtyard(fp) -> tuple | None:
 def read(path) -> dict:
     tree = sexpr.parse(Path(path).read_text())
     parts = []
-    for fp in _children(tree, "footprint"):
+    for fp in footprints(tree):
         at = _child(fp, "at") or ["at", 0, 0]
         x, y, rot = _f(at[1]), _f(at[2]), _f(at[3]) if len(at) > 3 else 0.0
         ref = next((str(p[2]) for p in _children(fp, "property") if len(p) > 2 and p[1] == "Reference"), None) \
@@ -84,22 +84,10 @@ def read(path) -> dict:
             continue
         parts.append({"ref": ref, "lib": lib, "x": x, "y": y, "rot": rot, "bottom": layer.startswith("B."),
                       "pads": pads, "court": cy})
-    xs, ys = [], []
-    for kind in ("gr_line", "gr_rect", "gr_arc", "gr_poly", "gr_circle"):
-        for g in _children(tree, kind):
-            layer = _child(g, "layer")
-            if layer and str(layer[1]) == "Edge.Cuts":
-                for key in ("start", "end", "mid", "center"):
-                    p = _child(g, key)
-                    if p:
-                        xs.append(_f(p[1]))
-                        ys.append(_f(p[2]))
-                pts = _child(g, "pts")
-                if pts:
-                    for p in _children(pts, "xy"):
-                        xs.append(_f(p[1]))
-                        ys.append(_f(p[2]))
-    return {"parts": parts, "bbox": (min(xs), min(ys), max(xs), max(ys))}
+    bbox, _ = outline(tree)
+    if bbox is None:
+        raise ValueError("the board has no Edge.Cuts outline")
+    return {"parts": parts, "bbox": bbox}
 
 
 def _geo(part, nets_ok) -> dict:

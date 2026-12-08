@@ -110,3 +110,36 @@ def test_calibration_needs_a_failure_then_sits_between_pass_and_fail(tmp_path, m
     c = ra.calibrate()
     assert c["threshold"] == pytest.approx(0.35)
     assert ra.threshold() == {"util": 0.35, "source": "calibrated from 5 past runs"}
+
+
+def test_kicad5_module_and_unquoted_nets_are_read(tmp_path):
+    text = """(kicad_pcb (version 20171130) (host pcbnew 5.1.6)
+  (layers (0 F.Cu signal) (31 B.Cu signal) (44 Edge.Cuts user))
+  (gr_line (start 0 0) (end 40 0) (layer Edge.Cuts) (width 0.05))
+  (gr_line (start 40 0) (end 40 30) (layer Edge.Cuts) (width 0.05))
+  (gr_line (start 40 30) (end 0 30) (layer Edge.Cuts) (width 0.05))
+  (gr_line (start 0 30) (end 0 0) (layer Edge.Cuts) (width 0.05))
+  (module Resistor_SMD:R_0603 (layer F.Cu) (at 10 10)
+    (fp_text reference R1 (at 0 0) (layer F.SilkS))
+    (pad 1 smd rect (at -1 0) (size 1 1) (layers F.Cu) (net 1 SIG))
+    (pad 2 smd rect (at 1 0) (size 1 1) (layers F.Cu) (net 2 GND)))
+  (module Resistor_SMD:R_0603 (layer F.Cu) (at 30 10)
+    (fp_text reference R2 (at 0 0) (layer F.SilkS))
+    (pad 1 smd rect (at -1 0) (size 1 1) (layers F.Cu) (net 1 SIG))
+    (pad 2 smd rect (at 1 0) (size 1 1) (layers F.Cu) (net 2 GND))))
+"""
+    r = ra.estimate(_write(tmp_path, text))
+    assert r["nets"] == 2 and r["routable_pins"] == 4 and r["board_mm"] == [40, 30]
+
+
+def test_outline_drawn_inside_a_footprint_and_a_small_cutout(tmp_path):
+    text = """(kicad_pcb (version 20240108) (generator "test")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (gr_poly (pts (xy 40 45) (xy 42 45) (xy 42 47) (xy 40 47)) (layer "Edge.Cuts"))
+  (footprint "Outline:Board" (layer "F.Cu") (at 50 50 90)
+    (property "Reference" "BRD1" (at 0 0 0) (layer "F.SilkS"))
+    (fp_rect (start -20 -40) (end 20 40) (layer "Edge.Cuts")))
+)
+"""
+    r = ra.estimate(_write(tmp_path, text))
+    assert r["board_mm"] == [80, 40]          # the footprint outline, turned 90 degrees, not the 2 mm cutout

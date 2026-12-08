@@ -70,13 +70,71 @@ def _net_name(net):
     names = [x for x in net[1:] if isinstance(x, sexpr.Q)]
     if names:
         return str(names[-1]) or None
-    return None
+    bare = [str(x) for x in net[1:] if isinstance(x, str) and not str(x).lstrip("-").isdigit()]
+    return bare[-1] if bare else None        # KiCad 5 leaves simple names unquoted: (net 3 GND)
 
 
 def _rot(dx, dy, deg):
     """KiCad rotates counter-clockwise on screen with y pointing down."""
     a = math.radians(deg)
     return dx * math.cos(a) + dy * math.sin(a), -dx * math.sin(a) + dy * math.cos(a)
+
+
+def footprints(tree):
+    """KiCad 6+ writes (footprint ...); KiCad 5 wrote (module ...)."""
+    return _children(tree, "footprint") + _children(tree, "module")
+
+
+def _edge_points(g, ox=0.0, oy=0.0, orot=0.0):
+    """Points of one Edge.Cuts item, moved into board coordinates when it belongs to a footprint."""
+    pts = []
+    for key in ("start", "end", "mid", "center"):
+        p = _child(g, key)
+        if p:
+            pts.append((_f(p[1]), _f(p[2])))
+    c, e = _child(g, "center"), _child(g, "end")
+    if g[0] in ("gr_circle", "fp_circle") and c and e:
+        r = math.hypot(_f(e[1]) - _f(c[1]), _f(e[2]) - _f(c[2]))
+        pts += [(_f(c[1]) - r, _f(c[2]) - r), (_f(c[1]) + r, _f(c[2]) + r)]
+    xy = _child(g, "pts")
+    poly = [(_f(p[1]), _f(p[2])) for p in _children(xy, "xy")] if xy else []
+    pts += poly
+    if ox or oy or orot:
+        moved = []
+        for x, y in pts:
+            dx, dy = _rot(x, y, orot)
+            moved.append((ox + dx, oy + dy))
+        pts = moved
+    return pts, (pts[-len(poly):] if poly else [])
+
+
+def outline(tree):
+    """(bbox, area) of the board outline: every Edge.Cuts item, including outlines drawn inside a footprint.
+    The area is exact when one polygon is the outer outline; otherwise the bounding box (cutouts not subtracted)."""
+    xs, ys, polys = [], [], []
+    items = [(g, 0.0, 0.0, 0.0) for k in ("gr_line", "gr_rect", "gr_arc", "gr_circle", "gr_poly", "gr_curve") for g in _children(tree, k)]
+    for fp in footprints(tree):
+        at = _child(fp, "at") or ["at", 0, 0]
+        o = (_f(at[1]), _f(at[2]), _f(at[3]) if len(at) > 3 else 0.0)
+        items += [(g, *o) for k in ("fp_line", "fp_rect", "fp_arc", "fp_circle", "fp_poly", "fp_curve") for g in _children(fp, k)]
+    for g, ox, oy, orot in items:
+        layer = _child(g, "layer")
+        if not layer or str(layer[1]) != "Edge.Cuts":
+            continue
+        pts, poly = _edge_points(g, ox, oy, orot)
+        xs += [p[0] for p in pts]
+        ys += [p[1] for p in pts]
+        if len(poly) >= 3:
+            polys.append(poly)
+    if not xs:
+        return None, 0.0
+    bbox = (min(xs), min(ys), max(xs), max(ys))
+    area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+    for poly in polys:                                   # a polygon spanning the whole extent is the outer outline
+        px, py = [p[0] for p in poly], [p[1] for p in poly]
+        if abs(min(px) - bbox[0]) < 0.01 and abs(min(py) - bbox[1]) < 0.01 and abs(max(px) - bbox[2]) < 0.01 and abs(max(py) - bbox[3]) < 0.01:
+            area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(poly, poly[1:] + poly[:1]))) / 2
+    return bbox, area
 
 
 def read_board(path) -> dict:
@@ -89,7 +147,7 @@ def read_board(path) -> dict:
             if str(entry[2]) == "power":
                 planes.append(str(entry[1]))
     pads = []
-    for fp in _children(tree, "footprint"):
+    for fp in footprints(tree):
         at = _child(fp, "at") or ["at", 0, 0]
         fx, fy, frot = _f(at[1]), _f(at[2]), _f(at[3]) if len(at) > 3 else 0.0
         ref = next((str(p[2]) for p in _children(fp, "property") if len(p) > 2 and p[1] == "Reference"), None)
@@ -99,36 +157,11 @@ def read_board(path) -> dict:
             pat = _child(pad, "at") or ["at", 0, 0]
             dx, dy = _rot(_f(pat[1]), _f(pat[2]), frot)
             pads.append({"ref": ref, "pad": str(pad[1]), "x": fx + dx, "y": fy + dy, "net": _net_name(_child(pad, "net"))})
-    xs, ys, poly = [], [], None
-    for kind in ("gr_line", "gr_rect", "gr_arc", "gr_circle", "gr_poly"):
-        for g in _children(tree, kind):
-            layer = _child(g, "layer")
-            if not layer or str(layer[1]) != "Edge.Cuts":
-                continue
-            for key in ("start", "end", "mid", "center"):
-                p = _child(g, key)
-                if p:
-                    xs.append(_f(p[1]))
-                    ys.append(_f(p[2]))
-            if kind == "gr_circle":
-                c, e = _child(g, "center"), _child(g, "end")
-                if c and e:
-                    r = math.hypot(_f(e[1]) - _f(c[1]), _f(e[2]) - _f(c[2]))
-                    xs += [_f(c[1]) - r, _f(c[1]) + r]
-                    ys += [_f(c[2]) - r, _f(c[2]) + r]
-            pts = _child(g, "pts")
-            if pts:
-                xy = [(_f(p[1]), _f(p[2])) for p in _children(pts, "xy")]
-                xs += [p[0] for p in xy]
-                ys += [p[1] for p in xy]
-                if kind == "gr_poly" and len(xy) >= 3:
-                    poly = xy
-    if not xs and pads:                                  # no outline: fall back to the pads' extent
-        xs, ys = [p["x"] for p in pads], [p["y"] for p in pads]
-    bbox = (min(xs), min(ys), max(xs), max(ys)) if xs else (0, 0, 0, 0)
-    area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
-    if poly:                                             # shoelace: exact for polygon outlines
-        area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(poly, poly[1:] + poly[:1]))) / 2
+    bbox, area = outline(tree)
+    if bbox is None:                                     # no outline: fall back to the pads' extent
+        xs, ys = [p["x"] for p in pads] or [0], [p["y"] for p in pads] or [0]
+        bbox = (min(xs), min(ys), max(xs), max(ys))
+        area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
     return {"copper": copper, "planes": planes, "pads": pads, "bbox": bbox, "area_mm2": area}
 
 
