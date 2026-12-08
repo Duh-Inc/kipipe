@@ -367,38 +367,15 @@ class Pipeline:
         self.run_cli("sch", "erc", "--format", "json", "--severity-all", "-o", out, self.path(".kicad_sch"))
         data = json.loads(out.read_text())
         viol = [v for s in data.get("sheets", []) for v in s.get("violations", [])]
-        wired = {p for pins in (self.spec.get("nets") or {}).values() for p in pins}
-        by_ref = {c["ref"]: c for c in self.spec.get("components", [])}
-
-        def bookkeeping(v):
-            """An undriven power pin on a net that IS wired is a missing PWR_FLAG in the drawing, not a circuit fault.
-            The same message on a pin with no net at all is a supply pin left unconnected, which is a real error."""
-            if not (v.get("type") == "power_pin_not_driven" or "not driven by any Output Power" in str(v.get("description"))):
-                return False
-            for it in v.get("items", []):
-                m = re.search(r"Symbol (\S+) Pin (\S+)", str(it.get("description", "")))
-                if m and f"{m.group(1)}.{m.group(2)}" not in wired:
-                    return False
-            return True
-
-        def or_topology(v):
-            """Two or more power_out pins sharing a net is usually two drivers fighting over it, a real error. It
-            is also exactly how ideal-diode / power-path 'OR'-ing controllers combine several sources: each one
-            independently blocks reverse current, so several of their outputs on one net is the intended way to
-            build a diode-OR, not a conflict. Downgrade only when every pin in the conflict belongs to a recognised
-            part of that kind, so two real regulators mistakenly tied together still stop the run."""
-            desc = str(v.get("description", ""))
-            if "Power output" not in desc or "connected" not in desc:
-                return False
-            for it in v.get("items", []):
-                m = re.search(r"Symbol (\S+) Pin", str(it.get("description", "")))
-                c = by_ref.get(m.group(1)) if m else None
-                if not c or not POWER_OR_PARTS.search(" ".join(str(c.get(k, "")) for k in ("symbol", "mpn", "value"))):
-                    return False
-            return True
 
         def downgrade(v):
-            return bookkeeping(v) or or_topology(v)
+            return erc_downgrade(v, self.spec)
+
+        def bookkeeping(v):
+            return erc_downgrade(v, self.spec) == "pwr_flag"
+
+        def or_topology(v):
+            return erc_downgrade(v, self.spec) == "power_or"
         errs = [v for v in viol if v.get("severity") == "error" and not downgrade(v)]
         warns = [v for v in viol if v.get("severity") != "error" or downgrade(v)]
         # Errors first: otherwise a pile of library-table warnings can push the real errors out of the first 25.
@@ -409,6 +386,9 @@ class Pipeline:
             self.log("  (an undriven power pin on a wired net means the drawing lacks a PWR_FLAG there; the circuit is unaffected, so it does not stop the run)")
         if any(or_topology(v) for v in viol):
             self.log("  (power outputs tied together on a recognised ideal-diode/power-path part are an intentional OR, not a conflict)")
+        if any(erc_downgrade(v, self.spec) == "single_pin_label" for v in viol):
+            self.log("  (a label on a net the spec gives exactly one pin, such as an interface pin for another board, is named on purpose; "
+                     "KiCad 9 calls it dangling, KiCad 10 does not)")
         self.files["erc"] = "out/erc.json"
         self.metrics["erc"] = {"errors": len(errs), "warnings": len(warns)}
         if errs and "force" not in self.o.flags:
@@ -1284,6 +1264,46 @@ class Pipeline:
                 if f.is_file() and not f.name.startswith("job_") and f != zpath and not str(rel).startswith("input") \
                         and not f.name.endswith("-project.zip"):
                     z.write(f, f"{self.name}/{rel}")
+
+
+def erc_downgrade(v: dict, spec: dict):
+    """Why an ERC error is not a circuit fault, or None if it is one. Kept free of KiCad so it can be tested.
+
+    "pwr_flag": an undriven power pin on a net that IS wired is a missing PWR_FLAG in the drawing. The same message
+        on a pin with no net at all is a supply pin left unconnected, which is a real error.
+    "power_or": two or more power_out pins sharing a net is usually two drivers fighting over it, a real error. It
+        is also how ideal-diode / power-path OR-ing controllers combine several sources: each one blocks reverse
+        current, so several of their outputs on one net is the intended diode-OR. Only when every pin in the
+        conflict belongs to a recognised part of that kind, so two real regulators tied together still fail.
+    "single_pin_label": KiCad 9 calls a label "not connected to anything" when its net reaches only one pin, even
+        though the label sits on a wire from that pin (KiCad 10 does not). The spec says the net has exactly one
+        pin on purpose: an interface pin for another board, or a test point. Only for nets the spec lists with one
+        pin, so a label that really floats (a net with several pins) still fails.
+    """
+    nets = spec.get("nets") or {}
+    desc = str(v.get("description", ""))
+    items = v.get("items", [])
+    if v.get("type") == "power_pin_not_driven" or "not driven by any Output Power" in desc:
+        wired = {p for pins in nets.values() for p in pins}
+        for it in items:
+            m = re.search(r"Symbol (\S+) Pin (\S+)", str(it.get("description", "")))
+            if m and f"{m.group(1)}.{m.group(2)}" not in wired:
+                return None
+        return "pwr_flag"
+    if "Power output" in desc and "connected" in desc:
+        by_ref = {c["ref"]: c for c in spec.get("components", [])}
+        for it in items:
+            m = re.search(r"Symbol (\S+) Pin", str(it.get("description", "")))
+            c = by_ref.get(m.group(1)) if m else None
+            if not c or not POWER_OR_PARTS.search(" ".join(str(c.get(k, "")) for k in ("symbol", "mpn", "value"))):
+                return None
+        return "power_or"
+    if v.get("type") == "label_dangling" or "Label not connected" in desc:
+        names = [m.group(1) for it in items for m in [re.search(r"Label '([^']+)'", str(it.get("description", "")))] if m]
+        if names and all(len(nets.get(n) or []) == 1 for n in names):
+            return "single_pin_label"
+        return None
+    return None
 
 
 def load_options(job_dir: Path) -> Options:
