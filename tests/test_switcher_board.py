@@ -18,7 +18,8 @@ def test_buck_hot_loop_parts_sit_next_to_the_switch_pin(tmp_path, monkeypatch):
     r = subprocess.run([sys.executable, "-m", "kipipe.cli", "run", "--spec", str(FIX / "specs" / "buck_lm2596.json"),
                         "--flags", "", "--out", str(tmp_path / "run")], capture_output=True, text=True, timeout=900,
                        cwd=Path(__file__).parent.parent)
-    log = r.stdout + r.stderr
+    assert r.returncode == 0, (r.stdout + r.stderr)[-2000:]
+    log = "".join(f.read_text() for f in (tmp_path / "run").rglob("log.txt"))
     assert "switching regulator:" in log, log[-3000:]
     pads = ra.read_board(next((tmp_path / "run").rglob("*.kicad_pcb")))["pads"]
     at = {(p["ref"], p["pad"]): (p["x"], p["y"]) for p in pads}
