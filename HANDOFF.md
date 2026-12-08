@@ -50,6 +50,10 @@ Built:
    ring. interf_u 75 s -> 19 s, pic_programmer 27 s -> 16 s on this workspace.
 6. Outline reader shared by the routability check and the benchmark: KiCad 5 files (`module`, unquoted nets),
    outlines drawn inside a footprint, and a cutout polygon no longer taken for the board.
+7. Problem 2 (application circuit): `docparse.figure` also matches a section heading ("8.2 Typical Application",
+   then the first picture after it on that page or the next, with whatever caption it has) and wider wording;
+   when nothing matches, the record's `skipped` list names the captions and headings that were seen. Tested on
+   hand-written Docling items, not on a real datasheet: rerun `kipipe parts add` on the five from the last run.
 
 **Placement benchmark, first results** (3000 iterations, seed 1; boards are not in the repo: KiCad demos from the
 KiCad source mirror, others from their GitHub repos). HPWL ratio below 1 = shorter estimated wiring than the human.
@@ -203,7 +207,7 @@ Each has where to look and what I would try. Two are now fixed (marked below); t
    across pages or two tables side by side. Fix idea: merge consecutive pin tables with the same header; if the
    pin count is well below the symbol's, mark the record "pin table incomplete" and fall back to a model read of
    the pin pages.
-2. **No application circuit was read from any of five datasheets** in Ben's last run. `docparse.figure` finds the
+2. **No application circuit was read from any of five datasheets** in Ben's last run. PARTLY DONE 2026-12-08 (see 0b item 7): heading match and wider wording are built and the misses are logged; still unconfirmed on a real datasheet. `docparse.figure` finds the
    figure by caption ("Typical Application"). Log which captions were seen; widen the match ("Application
    Circuit", "Reference Schematic", "Typical Connection"); for modules there may be none, which is fine but should
    be said.

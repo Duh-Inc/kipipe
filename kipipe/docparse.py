@@ -747,20 +747,48 @@ def identity(doc, its, tabs, mpn_hint: str | None, stem: str) -> dict:
 # figures and crops
 # ---------------------------------------------------------------------------
 
+APP_FIG = re.compile(r"typical application|application (schematic|circuit|diagram|example)|basic application|"
+                     r"typical (connection|circuit|schematic|configuration|operating circuit|application circuit)|"
+                     r"simplified (schematic|application)|reference (design|schematic|circuit)|"
+                     r"(example|recommended) (application|circuit|schematic)", re.I)
+
+
+def _figure_on(pics, page, after=None):
+    """The figure on `page`: the largest picture and the pictures at least 15 % of its size, joined. pics are
+    (reading-order position, item); with `after`, only pictures after that position (a heading is above its figure).
+    Docling's own "index" counts texts and pictures separately, so it cannot order a picture against a heading."""
+    same = [p for k, p in pics if p["page"] == page and p["bbox"] and (after is None or k > after)]
+    if not same:
+        return None
+    big = max(same, key=lambda p: _area(p["bbox"]))
+    return _union([p["bbox"] for p in same if _area(p["bbox"]) > 0.15 * _area(big["bbox"])])
+
+
 def figure(doc, its) -> dict | None:
-    """The typical application circuit: the picture whose caption (or the caption right after it) says so."""
-    pics = [i for i in its if i["kind"] == "picture"]
+    """The typical application circuit. First a caption that says so (the largest picture on its page); then a
+    section heading that says so (TI and others title the section "Typical Application" and caption the figure
+    with what it does, e.g. "5-V to 3.3-V Regulator"): the first picture after the heading, on its page or the
+    next. Returns None when neither exists; modules often have no application circuit at all."""
+    pics = [(k, i) for k, i in enumerate(its) if i["kind"] == "picture"]
     for i, it in enumerate(its):
-        if it["label"] == "caption" and re.search(r"typical application|application (schematic|circuit|diagram)|"
-                                                  r"simplified schematic|reference (design|schematic)", it["text"], re.I):
-            # the largest picture on the same page, before the caption
-            same = [p for p in pics if p["page"] == it["page"] and p["bbox"]]
-            if not same:
-                continue
-            big = max(same, key=lambda p: abs((p["bbox"]["r"] - p["bbox"]["l"]) * (p["bbox"]["t"] - p["bbox"]["b"])))
-            return {"page": it["page"], "bbox": _union([p["bbox"] for p in same if _area(p["bbox"]) > 0.15 * _area(big["bbox"])]),
-                    "caption": it["text"]}
+        if it["label"] == "caption" and APP_FIG.search(it["text"]):
+            box = _figure_on(pics, it["page"])
+            if box:
+                return {"page": it["page"], "bbox": box, "caption": it["text"], "found_by": "caption"}
+    for i, it in enumerate(its):
+        if it["label"] == "section_header" and APP_FIG.search(it["text"]):
+            for page in (it["page"], it["page"] + 1):
+                box = _figure_on(pics, page, after=i)
+                if box:
+                    cap = next((c["text"] for c in its[i + 1:] if c["label"] == "caption" and c["page"] == page), "")
+                    return {"page": page, "bbox": box, "caption": cap or it["text"], "found_by": "heading"}
     return None
+
+
+def figure_misses(its, n: int = 12) -> list[str]:
+    """Captions and headings that were looked at, for the log when no application circuit was found."""
+    seen = [it["text"].strip() for it in its if it["label"] in ("caption", "section_header") and it["text"].strip()]
+    return list(dict.fromkeys(seen))[:n]
 
 
 def _area(b):
@@ -878,6 +906,8 @@ def parse(doc, mpn_hint: str | None = None, stem: str = "") -> dict:
         pk = sorted({k for p in rec["pins"] for k in p["numbers"]})
         rec["identity"]["packages"] = [k for k in pk if k != "default"]
     rec["todo"]["figure"] = figure(doc, its)
+    if not rec["todo"]["figure"]:
+        rec["skipped"].append("no application circuit found; captions and headings seen: " + " | ".join(figure_misses(its)))
     rec["notes"] = [it["text"] for it in its if re.search(r"pin numbers? (shown|given|are for)", it["text"], re.I)]
     # sections code couldn't turn into rows (pinout drawings, dotted-leader rating lists): text + pages for a model
     PIN_SEC = r"pin (configuration|function|description|assignment|out)|pinout|terminal (configuration|functions)|package/order"

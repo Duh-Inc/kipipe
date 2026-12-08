@@ -16,6 +16,7 @@ Status words:
 | Text or image request to a design spec (model) | works | `kipipe run`, web app |
 | Pre-design step: questions, planned parts, missing datasheet/symbol/footprint/STEP | works | one KiCad 10 run; all levels |
 | Spec validation against your installed KiCad libraries | works | |
+| Code fixes before the model sees an error: pin written as a unique pin name or padded number; footprint that moved library or has the wrong letter case | built | `spec.pin_by_name`, `kicad_lib.relocate_footprint`; exact rules only, never fuzzy; CI on KiCad 9 and 10 (2026-12-08), not yet in a live run |
 | Correction loop with guard (rejects fixes that shrink the design) | built | fake-backend test now runs against real KiCad 10 validation (2026-11-22); no live-model correction round confirmed yet |
 | Relocated symbols (e.g. `Device:Q_NMOS_GSD`) | works | confirmed against the real KiCad 10 libraries, 2026-11-22 |
 | KiCad 10 stacked pin numbers | built | still only a hand-made fixture symbol (`tests/fixtures/libs/k10test.kicad_sym`); no real stacked-pin part seen yet |
@@ -24,11 +25,12 @@ Status words:
 | MPN and datasheet fields on symbols | built | only when the spec has them |
 | Datasheet-style drawing of application circuits | works | `dsdraw.py` |
 | Netlist cross-check (schematic matches spec) | works | |
-| ERC with explained messages | works | power-flag fix confirmed on KiCad 10, 2026-11-22 (was failing: see HANDOFF #4). 2026-11-23: added a `POWER_OR_PARTS` allow-list so a diode-OR of recognised power-path ICs (LM66100 and similar) isn't flagged as a driver conflict; two real regulators tied together still fail |
+| ERC with explained messages | works | power-flag fix confirmed on KiCad 10, 2026-11-22 (was failing: see HANDOFF #4). 2026-11-23: added a `POWER_OR_PARTS` allow-list so a diode-OR of recognised power-path ICs (LM66100 and similar) isn't flagged as a driver conflict; two real regulators tied together still fail. 2026-12-08: a label on a net the spec gives exactly one pin is accepted (KiCad 9 calls it dangling; KiCad 10 does not); rules are in `pipeline.erc_downgrade`, tested without KiCad |
 | Board outline shapes (rect, rounded, circle, plus, hex, octagon, polygon) | works | |
 | Placer (floorplan regions, edge connectors, annealing) | works | |
 | Floorplan review by the model (flag `review`) | works | 1 model call |
-| Routability estimate before routing (pin density, wiring vs capacity, ratsnest crossings, suggested size) | built | `routability.py`, no model; never stops the run. Threshold is an uncalibrated default until `kipipe routability --calibrate` has 4+ past runs with a failure. Tested on hand-written boards only, not on a KiCad 10 run yet |
+| Routability estimate before routing (pin density, wiring vs capacity, ratsnest crossings, suggested size) | built | `routability.py`, no model; never stops the run. Threshold is an uncalibrated default until `kipipe routability --calibrate` has 4+ past runs with a failure. Tested on hand-written boards and on 9 outside boards (KiCad 5 to 9 files), not on a KiCad 10 pipeline run yet |
+| Placement benchmark against human layouts (`kipipe bench-place`) | built | re-places routed boards people designed and scores HPWL ratio and neighbour agreement; no model, no KiCad. First results in HANDOFF section 3 |
 | Freerouting autorouting | works | `kipipe fetch-router` |
 | IPC-2221 trace widths, auto-widen power nets (flag `ipc`) | works | `physics.py` |
 | Controlled-impedance RF widths from stackup (flag `rf`) | works | closed-form microstrip only |
@@ -64,6 +66,7 @@ Status words:
 |---|---|---|
 | Part database: datasheets read once, facts reused | works | `kipipe parts` |
 | Datasheet reading with Docling on GPU | works | speed not yet timed |
+| Application circuit found in a datasheet | built | 2026-12-08: also by section heading (TI style: "Typical Application" heading, descriptive caption) and wider wording; when none is found the record lists the captions and headings seen. Tested on hand-written Docling items only, not on a real datasheet |
 | Datasheet download from a link | built | `kipipe parts add <url>` and per-run links |
 | Vendor library import (SnapEDA, Ultra Librarian, SamacSys, DigiKey) | works | `kipipe lib` |
 | KiCad 5 legacy library conversion | works | `legacy.py` |
