@@ -458,6 +458,33 @@ def footprint_path(fp_id: str) -> Path | None:
 
 
 @functools.lru_cache(maxsize=None)
+def _footprint_names() -> dict[str, list[str]]:
+    """{lower-case footprint name: ["Lib:Name", ...]} over every installed footprint library."""
+    idx: dict[str, list[str]] = {}
+    for lib, d in footprint_libs().items():
+        for f in d.glob("*.kicad_mod"):
+            idx.setdefault(f.stem.lower(), []).append(f"{lib}:{f.stem}")
+    return idx
+
+
+def relocate_footprint(fp_id: str, need_pads=()) -> str | None:
+    """The footprint that was obviously meant when `fp_id` does not exist, or None when that is not obvious.
+
+    Only exact-name rules, never a fuzzy match: R_0603 and R_0805 are one character apart and both exist.
+    1. the same name with a different letter case (R_0603_1608metric), or with a stray ".kicad_mod";
+    2. the same name in another library (libraries get reorganised between KiCad versions).
+    The result must also have a pad for every symbol pin in `need_pads`, and there must be exactly one."""
+    lib, _, name = fp_id.partition(":")
+    name = re.sub(r"\.kicad_mod$", "", name.strip())
+    hits = _footprint_names().get(name.lower(), [])
+    same_lib = [h for h in hits if h.split(":", 1)[0] == lib]
+    cands = same_lib or hits
+    need = set(need_pads)
+    cands = [h for h in cands if h != fp_id and need <= footprint_pads(h)]
+    return cands[0] if len(cands) == 1 else None
+
+
+@functools.lru_cache(maxsize=None)
 def footprint_pads(fp_id: str) -> set[str]:
     p = footprint_path(fp_id)
     if not p:
