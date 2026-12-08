@@ -401,7 +401,8 @@ class Pipeline:
             return bookkeeping(v) or or_topology(v)
         errs = [v for v in viol if v.get("severity") == "error" and not downgrade(v)]
         warns = [v for v in viol if v.get("severity") != "error" or downgrade(v)]
-        for v in viol[:25]:
+        # Errors first: otherwise a pile of library-table warnings can push the real errors out of the first 25.
+        for v in sorted(viol, key=lambda v: 0 if (v.get("severity") == "error" and not downgrade(v)) else 1)[:25]:
             where = ", ".join(str(i.get("description", "")) for i in v.get("items", [])[:2])
             self.log(f"  {'warning' if downgrade(v) else v.get('severity')}: {v.get('description')}" + (f" ({where})" if where else ""))
         if any(bookkeeping(v) for v in viol):
