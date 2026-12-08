@@ -244,6 +244,22 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _rings(cx, cy, g, steps):
+    """Grid points around (cx, cy) nearest first, in exactly the order a stable sort of the whole
+    (2 steps + 1)^2 grid by Manhattan distance gives, but one ring at a time, so a search that stops after a
+    few rings never builds or sorts the rest (about 400 000 points on a 160 mm board)."""
+    for k in range(2 * steps + 1):
+        ring = []
+        for i in range(max(-steps, -k), min(steps, k) + 1):
+            r = k - abs(i)
+            if r > steps:
+                continue
+            for j in ((-r, r) if r else (0,)):
+                ring.append((cx + i * g, cy + j * g))
+        ring.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
+        yield from ring
+
+
 @dataclass
 class Placer:
     parts: list
@@ -422,13 +438,8 @@ class Placer:
         best = None
         g = self.grid
         steps = int(radius / g)
-        cands = []
-        for i in range(-steps, steps + 1):
-            for j in range(-steps, steps + 1):
-                cands.append((cx + i * g, cy + j * g))
-        cands.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
         targets = self._targets(part)
-        for (x, y) in cands:
+        for (x, y) in _rings(cx, cy, g, steps):
             x, y = round(x / g) * g, round(y / g) * g
             for rot in part.rots:
                 if not self._free(part, x, y, rot):

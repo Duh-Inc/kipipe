@@ -34,3 +34,12 @@ def test_reads_human_positions_and_scores_a_board(tmp_path):
     assert r["edge_hints"] == 1                     # J1 sits on the left edge, so the placer is told so
     assert r["hpwl_human_mm"] > 0 and r["hpwl_ratio"] is not None
     assert r == bp.bench(path, iterations=200) | {"seconds": r["seconds"]}   # same seed, same result
+
+
+def test_ring_search_order_matches_a_full_sort():
+    """The placer's candidate order must not change when it is generated ring by ring (placements stay identical)."""
+    from kipipe.placer import _rings
+    for cx, cy, g, steps in ((80.3, 49.7, 0.5, 40), (10.0, 10.0, 1.27, 12), (0.1, 0.2, 0.25, 30), (33.33, 7.77, 0.1, 25)):
+        full = [(cx + i * g, cy + j * g) for i in range(-steps, steps + 1) for j in range(-steps, steps + 1)]
+        full.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
+        assert list(_rings(cx, cy, g, steps)) == full
