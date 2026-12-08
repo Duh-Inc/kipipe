@@ -69,8 +69,11 @@ def parse_netlist(path):
         ts = find(c, "tstamps") or find(c, "tstamp")
         sp = find(c, "sheetpath")
         sheet_ts = str(find(sp, "tstamps")[1]) if sp and find(sp, "tstamps") else "/"
+        src = find(c, "libsource")
+        lib, part = (find(src, "lib"), find(src, "part")) if src else (None, None)
         comps.append({"ref": ref, "footprint": str(fp[1]) if fp else "", "value": str(val[1]) if val else "",
-                      "path": sheet_ts + (str(ts[1]) if ts else "")})
+                      "path": sheet_ts + (str(ts[1]) if ts else ""),
+                      "symbol": f"{lib[1]}:{part[1]}" if lib and part else ""})
     pin_net = {}
     nets = []
     for n in find_all(find(tree, "nets"), "net"):
@@ -374,6 +377,15 @@ def apply_floorplan(parts, by_ref, want, pad_nums, plan, job):
             tgt.keepout = max(tgt.keepout, float(k.get("mm", 0)))
 
     if job.get("auto_rules", True):
+        # switching regulators first: their inductor, diode and input caps matter more than a 100 nF anywhere
+        sw_rules = placer.switcher_rules({r: p for r, p in placeable.items() if r not in member_of and not p.locked},
+                                         want, pad_nums, job.get("power_pins") or {}, skip=user_near)
+        for ref, tref, tidx, mm, mine, why in sw_rules:
+            placeable[ref].near.append((tref, tidx, mm, mine))
+            user_near.add(ref)
+            out["auto_near"].append(f"{ref}->{tref}.{pad_nums[tref][tidx]}")
+        if sw_rules:
+            out["log"].append("switching regulator: " + "; ".join(f"{r} next to {t}.{pad_nums[t][i]} ({w})" for r, t, i, _, _, w in sw_rules))
         # decoupling: caps <= 1 uF between a supply net and ground go next to an IC pin on that supply
         ics = [p for p in place_list if p.ref.rstrip("0123456789") in ("U", "IC") and len(p.geo[0].pads) >= 6]
         load = {}

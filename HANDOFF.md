@@ -20,6 +20,78 @@ history before that); `doctor` and `pytest tests -q` are green on real KiCad 10 
 on GitHub) is still worth setting up for *regression* coverage once the repo has a remote, but is no longer the
 only way to get a real KiCad 10 result.
 
+## 0b. Session 2026-12-08 (cloud workspace; Ben's PC was offline)
+
+Everything below is on branch `dec8` (pull request into `main`), not on `main`. Nothing here ran on Ben's machine.
+Where things were tested:
+- **GitHub CI** (`.github/workflows/tests.yml`, KiCad 9 and 10 Docker images): green on both for the first time.
+  It took three fixes: f-strings that only parse on Python 3.12+ (KiCad 9's image has 3.11), Java 21 from Temurin
+  (KiCad 9's image only packages 17), and an ERC rule (below).
+- **This workspace** (no KiCad; pure-Python tests and outside boards downloaded from GitHub).
+
+Built:
+1. `pipeline.erc_downgrade()`: the ERC downgrade rules as a plain function with tests that need no KiCad. New rule:
+   a label on a net the spec gives exactly one pin is accepted; KiCad 9 calls it "not connected to anything", KiCad
+   10 does not. The ERC log now lists real errors before warnings (library-table warnings used to push them out of
+   the first 25 lines).
+2. `routability.py` + `kipipe routability`: deterministic estimate before routing (pin density per signal layer,
+   worst 10 mm window, wiring demand from the rectilinear MST vs capacity, ratsnest crossings, a solved board size
+   or layer count). Runs as a pipeline stage before Autoroute; never stops the run. Checked on 9 outside boards
+   (KiCad 5 to 9 files): real routed track length was 0.75 to 1.06 x the MST demand, real utilisation 1 to 14 %.
+   Default threshold 25 %, labelled uncalibrated; `kipipe routability --calibrate` replaces it from Ben's own runs
+   (needs 4+ runs including a routing failure). Not yet seen in a KiCad 10 pipeline run.
+3. HANDOFF problem 5, the code-only part: `spec.pin_by_name` (a pin written as a unique name or a padded number)
+   and `kicad_lib.relocate_footprint` (same name in another library, or letter case / stray `.kicad_mod`; never
+   fuzzy; must have a pad for every symbol pin; exactly one candidate). Both leave a warning saying what changed.
+   One test runs against the real KiCad libraries in CI.
+4. `benchplace.py` + `kipipe bench-place`: placement benchmark against human layouts (results below).
+8. Problem 9 (switching regulators): `placer.switcher_rules` adds near rules from the netlist alone for ICs from
+   KiCad's `Regulator_Switching` library: inductor, diode and bootstrap cap next to the switch pad, input caps next
+   to the supply pin (3 mm pad to pad, +1.5 mm per extra part on a pad; designer rules win). `pcbgen` now keeps
+   each part's symbol from the netlist (it only kept footprint and value, so no symbol-based rule could work).
+   CI builds an LM2596 buck (`tests/fixtures/specs/buck_lm2596.json`) and measures the distances on the board.
+5. Placer speed: two changes with identical output (placements compared on three boards; a test compares the
+   candidate order point for point): target pads gathered once per search, and candidate spots generated ring by
+   ring. interf_u 75 s -> 19 s, pic_programmer 27 s -> 16 s on this workspace.
+6. Outline reader shared by the routability check and the benchmark: KiCad 5 files (`module`, unquoted nets),
+   outlines drawn inside a footprint, and a cutout polygon no longer taken for the board.
+7. Problem 2 (application circuit): `docparse.figure` also matches a section heading ("8.2 Typical Application",
+   then the first picture after it on that page or the next, with whatever caption it has) and wider wording;
+   when nothing matches, the record's `skipped` list names the captions and headings that were seen. Tested on
+   hand-written Docling items, not on a real datasheet: rerun `kipipe parts add` on the five from the last run.
+
+**Placement benchmark, first results** (3000 iterations, seed 1; boards are not in the repo: KiCad demos from the
+KiCad source mirror, others from their GitHub repos). HPWL ratio below 1 = shorter estimated wiring than the human.
+
+| board | parts | placed | HPWL human (mm) | kipipe (mm) | ratio | neighbours | notes |
+|---|---|---|---|---|---|---|---|
+| ecc83-pp (KiCad demo, tube amp) | 15 | 15 | 173 | 197 | 1.14 | 0.53 | through-hole, sparse |
+| pic_programmer (KiCad demo) | 63 | 63 | 1283 | 1293 | 1.01 | 0.28 | |
+| interf_u (KiCad demo) | 24 | 24 | 4176 | 3145 | 0.75 | 0.40 | few parts, many pins |
+| kit-dev-coldfire (KiCad demo) | 160 | 160 | 7648 | 6174 | 0.81 | 0.17 | 4 layers; 14 parts on the bottom placed on top |
+| mch2022 badge | 233 | 233 | 4442 | 4408 | 0.99 | 0.13 | 218 parts on the bottom, all placed on top |
+| HackRF One | 437 | **404** | 7160 | - | - | 0.09 | **failed: no room for 33 parts** on the human's 120 x 75 mm outline |
+| Ferris keyboard | 95 | 95 | 2610 | 1672 | 0.64 | 0.43 | meaningless: key positions are set by fingers, not wiring |
+
+The HackRF result is the most useful one: on a dense 4-layer board the placer cannot pack as tightly as a
+person (0.5 mm clearance plus escape halos around many-pin parts, top side only). Two directions, for Ben to
+weigh: a tighter clearance mode for dense boards, and two-sided placement (5.5).
+
+How to read it: kipipe's placer gets shorter estimated wiring than people on most boards, and groups parts very
+differently (neighbour agreement 0.2 to 0.5). Shorter is not better by itself: people spread parts for heat,
+assembly, test access, mechanical fit and signal reasons HPWL cannot see. The keyboard is the clearest case:
+switch positions are set by fingers, so beating the human on wirelength there means nothing. The useful next
+step is to route both placements (Freerouting on the same outline) and compare completion and via count, which
+needs KiCad (Ben's machine or CI).
+
+Next, in order:
+1. Merge `dec8` after reading it; then on Ben's machine: `python3 -m pytest tests -q` and the logger rerun
+   (section 3) to see the Routability stage in a real run.
+2. After 4+ real runs, `kipipe routability --calibrate`.
+3. Route the benchmark placements (KiCad needed) and add completion/vias to the table.
+4. Placer: `_free` (collision test against every placed part) is now the hot spot; a spatial index would keep the
+   same answers.
+
 ## 1. Ground rules
 
 **How Ben wants to work**
@@ -152,7 +224,7 @@ Each has where to look and what I would try. Two are now fixed (marked below); t
    across pages or two tables side by side. Fix idea: merge consecutive pin tables with the same header; if the
    pin count is well below the symbol's, mark the record "pin table incomplete" and fall back to a model read of
    the pin pages.
-2. **No application circuit was read from any of five datasheets** in Ben's last run. `docparse.figure` finds the
+2. **No application circuit was read from any of five datasheets** in Ben's last run. PARTLY DONE 2026-12-08 (see 0b item 7): heading match and wider wording are built and the misses are logged; still unconfirmed on a real datasheet. `docparse.figure` finds the
    figure by caption ("Typical Application"). Log which captions were seen; widen the match ("Application
    Circuit", "Reference Schematic", "Typical Connection"); for modules there may be none, which is fine but should
    be said.
@@ -166,7 +238,7 @@ Each has where to look and what I would try. Two are now fixed (marked below); t
    say) but a power-symbol label therefore got an implicit undriven `power_in` with no flag to satisfy ERC.
    `flag_nets()` now also flags a net when `is_power(net)` is true. Confirmed on KiCad 10:
    `tests/fixtures/specs/stack_base.json` (ERC was 3 errors, now 0) and the LT1175 and blocks fixtures (0 errors).
-5. **Local model quality (qwen 9b).** It can no longer wreck a design, but it still wastes rounds. Cheap wins, all
+5. **Local model quality (qwen 9b).** PARTLY DONE 2026-12-08: the two code fixes below are built (see 0b). It can no longer wreck a design, but it still wastes rounds. Cheap wins, all
    in code and before any model: when exactly one close footprint match exists, substitute it (like
    `spec._relocated` does for symbols); when a net references a pin number that does not exist but the name is
    unambiguous, fix it. Then fewer errors reach a model at all.
@@ -176,7 +248,7 @@ Each has where to look and what I would try. Two are now fixed (marked below); t
    Run two or three reads at once in `pipeline.read_datasheets`; keep the log readable by prefixing lines.
 8. **Preflight symbol matching is by name.** Ordering codes map to the nearest family name and are flagged
    "check the variant". A better match would compare pin count with the datasheet record when one exists.
-9. **Placement knows nothing about switching regulators.** A buck converter gets a valid netlist and a poor
+9. **Placement knows nothing about switching regulators.** PARTLY DONE 2026-12-08 (0b item 8): rules from the netlist are built; datasheet `layout_notes` are still unused. A buck converter gets a valid netlist and a poor
    layout. Records have `layout_notes`; turning the common ones (input cap, inductor and diode next to the switch
    pin) into `near` rules in the floorplan would be deterministic.
 10. **Occasional single unrouted net** on boards with wide power tracks and through-hole parts. Not investigated.

@@ -407,15 +407,50 @@ def cmd_cache(a):
     return 0
 
 
+def cmd_routability(a):
+    from . import routability as ra
+    if a.calibrate:
+        c = ra.calibrate()
+        print(f"{c['samples']} past runs with a routability estimate ({c['passed']} routed, {c['failed']} left connections unrouted)")
+        print(f"threshold set to {c['threshold'] * 100:.1f}% ({c['note']})" if c.get("threshold") else f"threshold unchanged: {c['note']}")
+        return 0
+    if not a.board:
+        print("give a .kicad_pcb, or --calibrate")
+        return 2
+    r = ra.estimate(a.board, pitch_mm=a.pitch, plane_nets=a.plane or [])
+    if a.json:
+        print(json.dumps(r, indent=1))
+        return 0
+    print(ra.summary(r))
+    print(f"board {r['board_mm'][0]} x {r['board_mm'][1]} mm, {r['copper_layers']} copper layers ({r['signal_layers']} for signals)")
+    print(ra.advice(r) or f"under the {r['threshold'] * 100:.0f}% threshold ({r['threshold_source']})")
+    return 1 if r["over"] else 0
+
+
+def cmd_bench_place(a):
+    from . import benchplace as bp
+    rows = []
+    for b in a.boards:
+        r = bp.bench(b, iterations=a.iterations, seed=a.seed)
+        rows.append(r)
+        print(bp.table([r]).splitlines()[-1], flush=True)
+    print()
+    print(bp.table(rows))
+    if a.out:
+        bp.save(rows, a.out)
+        print(f"saved {a.out}")
+    return 0
+
+
 def cmd_usage(a):
     from .addons import usage
     s = usage.summary(a.days)
     t = s["total"]
-    print(f"Last {a.days} days: {t['calls']} model calls, {t['seconds'] / 60:.1f} min" + (f", ${t["cost"]:.3f} reported" if t["cost"] else ""))
+    print(f"Last {a.days} days: {t['calls']} model calls, {t['seconds'] / 60:.1f} min" + (f", ${t['cost']:.3f} reported" if t["cost"] else ""))
     for head, d in (("By step", s["by_role"]), ("By model", s["by_model"])):
         print(head)
         for k, v in sorted(d.items(), key=lambda x: -x[1]["seconds"]):
-            print(f"  {k:<34}{v['calls']:>4} calls {v['seconds'] / 60:>7.1f} min" + (f"  ${v["cost"]:.3f}" if v["cost"] else "")
+            print(f"  {k:<34}{v['calls']:>4} calls {v['seconds'] / 60:>7.1f} min" + (f"  ${v['cost']:.3f}" if v["cost"] else "")
                   + (f"  {v['in']} in / {v['out']} out tokens" if v["in"] or v["out"] else ""))
     print("Cost is only what a backend reports (Claude Code gives an API-equivalent figure; a subscription is not billed that way).")
     return 0
@@ -546,6 +581,21 @@ def main(argv=None):
     ca = sub.add_parser("cache", help="cached designs and routings that make reruns identical (show / clear)")
     ca.add_argument("action", choices=["show", "clear"], nargs="?", default="show")
     ca.set_defaults(fn=cmd_cache)
+
+    ro = sub.add_parser("routability", help="estimate whether a placed board will route, before routing it (no model)")
+    ro.add_argument("board", nargs="?", help="a placed .kicad_pcb")
+    ro.add_argument("--pitch", type=float, default=0.45, help="track width + clearance in mm (default 0.45)")
+    ro.add_argument("--plane", action="append", help="net carried by a plane layer (repeatable)")
+    ro.add_argument("--json", action="store_true")
+    ro.add_argument("--calibrate", action="store_true", help="set the threshold from your past runs")
+    ro.set_defaults(fn=cmd_routability)
+
+    bp_ = sub.add_parser("bench-place", help="placement benchmark: re-place human-designed boards and compare (no model, no KiCad)")
+    bp_.add_argument("boards", nargs="+", help="routed .kicad_pcb files laid out by people")
+    bp_.add_argument("--iterations", type=int, default=3000)
+    bp_.add_argument("--seed", type=int, default=1)
+    bp_.add_argument("--out", help="write the scores as JSON")
+    bp_.set_defaults(fn=cmd_bench_place)
 
     us = sub.add_parser("usage", help="model calls, time and reported cost by step and model")
     us.add_argument("--days", type=int, default=30)

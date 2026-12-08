@@ -192,6 +192,24 @@ def _split(pin: str):
     return ref.strip(), num.strip()
 
 
+def _pin_key(s: str) -> str:
+    """Pin names compared without KiCad's overbar markup and separators: ~{RESET}, /RESET and RESET match."""
+    return re.sub(r"[~{}/\\_\-\s]", "", str(s)).upper()
+
+
+def pin_by_name(pins: dict, token: str):
+    """The pin number meant by `token` when the designer wrote a name (U1.SDA) or a padded number (U1.01) where a
+    number belongs. Only when exactly one pin matches: GND on a part with four GND pins is not fixed."""
+    t = str(token).strip()
+    if t.isdigit() and t.lstrip("0") in pins:
+        return t.lstrip("0")
+    key = _pin_key(t)
+    if not key or key == "NC":
+        return None
+    hits = [n for n, p in pins.items() if p.name and p.name != "~" and _pin_key(p.name) == key]
+    return hits[0] if len(hits) == 1 else None
+
+
 def validate(spec: dict) -> Report:
     r = Report()
     spec = normalize(spec)
@@ -251,6 +269,12 @@ def validate(spec: dict) -> Report:
             r.errors.append(f"{ref}: symbol {sym_id!r} not found in the KiCad libraries"
                             + (f"; close matches: {', '.join(sug)}" if sug else ""))
         fp = c.get("footprint", "")
+        if fp and ":" in fp and kl.footprint_path(fp) is None:
+            moved = kl.relocate_footprint(fp, sym_pins.get(ref, {}).keys())
+            if moved:
+                r.warnings.append(f"{ref}: footprint {fp} is not in this KiCad's libraries; using {moved} "
+                                  "(same name, and it has a pad for every symbol pin)")
+                c["footprint"] = fp = moved
         if not fp or ":" not in fp:
             r.errors.append(f"{ref}: footprint missing or not in 'Lib:Name' form")
         elif kl.footprint_path(fp) is None:
@@ -281,6 +305,12 @@ def validate(spec: dict) -> Report:
             if ref not in comps:
                 r.errors.append(f"net {net}: unknown component {ref!r} in {p!r}")
                 continue
+            if ref in sym_pins and num not in sym_pins[ref]:
+                fixed = pin_by_name(sym_pins[ref], num)
+                if fixed:
+                    r.warnings.append(f"net {net}: {p} written as a pin name; using {ref}.{fixed} ({sym_pins[ref][fixed].name})")
+                    pins[pins.index(p)] = p = f"{ref}.{fixed}"
+                    num = fixed
             if ref in sym_pins and num not in sym_pins[ref]:
                 names = ", ".join(f"{k}={v.name}" for k, v in sorted(sym_pins[ref].items(), key=lambda kv: _natkey(kv[0])))
                 r.errors.append(f"net {net}: {ref} has no pin number {num!r}. Pins are: {names}")

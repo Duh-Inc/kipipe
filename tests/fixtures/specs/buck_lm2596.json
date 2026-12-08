@@ -1,0 +1,12 @@
+{"name": "buck_lm2596", "description": "12 V to 5 V buck converter (LM2596S-5), for the switching-regulator placement rule.",
+ "board": {"mounting_holes": "none", "width_mm": 50, "height_mm": 40, "layers": 2},
+ "components": [
+  {"ref": "J1", "symbol": "Connector_Generic:Conn_01x02", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "value": "12V_IN", "edge": "left"},
+  {"ref": "C1", "symbol": "Device:C", "footprint": "Capacitor_SMD:C_1206_3216Metric", "value": "10uF"},
+  {"ref": "U1", "symbol": "Regulator_Switching:LM2596S-5", "footprint": "Package_TO_SOT_SMD:TO-263-5_TabPin3", "value": "LM2596S-5"},
+  {"ref": "D1", "symbol": "Device:D_Schottky", "footprint": "Diode_SMD:D_SMA", "value": "SS34"},
+  {"ref": "L1", "symbol": "Device:L", "footprint": "Inductor_SMD:L_1210_3225Metric", "value": "33uH"},
+  {"ref": "C2", "symbol": "Device:C", "footprint": "Capacitor_SMD:C_1206_3216Metric", "value": "22uF"},
+  {"ref": "J2", "symbol": "Connector_Generic:Conn_01x02", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical", "value": "5V_OUT", "edge": "right"}],
+ "nets": {"VIN": ["J1.1", "C1.1", "U1.1"], "GND": ["J1.2", "C1.2", "U1.3", "U1.5", "D1.2", "C2.2", "J2.2"],
+          "SW": ["U1.2", "D1.1", "L1.1"], "+5V": ["L1.2", "U1.4", "C2.1", "J2.1"]}}

@@ -46,6 +46,20 @@ def test_symbol_that_moved_library_is_found():
     assert sm._relocated("Device:NoSuchSymbolAnywhere") is None
 
 
+def test_pin_names_and_moved_footprints_are_fixed_in_a_real_spec():
+    """Against the installed KiCad libraries: the designer wrote pin names and a footprint with the wrong case."""
+    from kipipe import spec as sm
+    s = {"name": "fix", "board": {}, "components": [
+        {"ref": "U1", "symbol": "Regulator_Linear:AMS1117-3.3", "footprint": "Package_TO_SOT_SMD:sot-223-3_tabpin2", "value": "AMS1117-3.3"},
+        {"ref": "J1", "symbol": "Connector_Generic:Conn_01x03", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical", "value": "PWR"}],
+        "nets": {"+5V": ["U1.VI", "J1.1"], "+3V3": ["U1.VO", "J1.2"], "GND": ["U1.GND", "J1.3"]}}
+    rep = sm.validate(sm.normalize(s))
+    assert rep.ok, rep.errors
+    assert s["components"][0]["footprint"] == "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
+    assert s["nets"]["+5V"][0] == "U1.3" and s["nets"]["+3V3"][0] == "U1.2" and s["nets"]["GND"][0] == "U1.1"
+    assert any("written as a pin name" in w for w in rep.warnings)
+
+
 def test_generic_symbol_list_only_names_what_exists():
     from kipipe import kicad_lib as kl, llm
     for lid in llm._generic_symbols().split(", "):

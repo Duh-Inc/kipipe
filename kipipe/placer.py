@@ -244,6 +244,74 @@ def _overlap(a, b):
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+SWITCHER_LIBS = ("Regulator_Switching:",)
+
+
+def switcher_rules(parts: dict, want: dict, pad_nums: dict, power_pins: dict, skip=()) -> list:
+    """Proximity rules for switching regulators, from the netlist alone (HANDOFF problem 9).
+
+    parts: {ref: Part}; want: {ref: spec component}; pad_nums: {ref: [pad number per geo pad]};
+    power_pins: {ref: [supply pin numbers]}; skip: refs that already have a rule (the designer's win).
+    For each IC whose symbol is in KiCad's Regulator_Switching library:
+    - the switch node is the IC net that reaches an inductor; the inductor, a diode or a capacitor on it go next
+      to the IC's pad on that net (the hot loop: keep it short);
+    - capacitors between a supply pin's net and ground go next to that pin (input caps).
+    Returns [(ref, target_ref, target_pad_index, max_mm, my_pad_index, why)]: 3 mm for the first part on a pad,
+    1.5 mm more for each further one. The placer drops a rule it cannot meet and says so."""
+    def nets_of(ref):
+        return [n for (n, _, _) in parts[ref].geo[0].pads]
+
+    def two_pin(ref, prefix):
+        return ref.rstrip("0123456789") == prefix and len(nets_of(ref)) == 2 and ref in parts
+
+    out, load, taken = [], {}, set(skip)
+    for ic, c in want.items():
+        if ic not in parts or not str(c.get("symbol", "")).startswith(SWITCHER_LIBS):
+            continue
+        ic_nets = nets_of(ic)
+        inductors = [r for r in parts if r not in taken and two_pin(r, "L") and set(nets_of(r)) & set(ic_nets)]
+        sw = {n for r in inductors for n in nets_of(r) if n in ic_nets and n and n.lstrip("/").upper() not in GROUND_NAMES}
+        supply = {n for i, n in enumerate(ic_nets) if n and pad_nums[ic][i] in power_pins.get(ic, [])
+                  and n.lstrip("/").upper() not in GROUND_NAMES} - sw
+
+        def pin(ref, net, why):
+            idx = ic_nets.index(net)
+            k = load.get((ic, idx), 0)
+            load[(ic, idx)] = k + 1
+            out.append((ref, ic, idx, 3.0 + 1.5 * k, nets_of(ref).index(net), why))
+            taken.add(ref)
+        for net in sorted(sw, key=str):
+            for r in sorted(parts, key=str):
+                if r in taken or r == ic or net not in nets_of(r):
+                    continue
+                if two_pin(r, "L") or two_pin(r, "D") or two_pin(r, "C"):
+                    pin(r, net, f"switch node {net}")
+        for net in sorted(supply, key=str):
+            for r in sorted(parts, key=str):
+                if r in taken or not two_pin(r, "C"):
+                    continue
+                ns = nets_of(r)
+                if net in ns and any(n and n.lstrip("/").upper() in GROUND_NAMES for n in ns):
+                    pin(r, net, f"input capacitor on {net}")
+    return out
+
+
+def _rings(cx, cy, g, steps):
+    """Grid points around (cx, cy) nearest first, in exactly the order a stable sort of the whole
+    (2 steps + 1)^2 grid by Manhattan distance gives, but one ring at a time, so a search that stops after a
+    few rings never builds or sorts the rest (about 400 000 points on a 160 mm board)."""
+    for k in range(2 * steps + 1):
+        ring = []
+        for i in range(max(-steps, -k), min(steps, k) + 1):
+            r = k - abs(i)
+            if r > steps:
+                continue
+            for j in ((-r, r) if r else (0,)):
+                ring.append((cx + i * g, cy + j * g))
+        ring.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
+        yield from ring
+
+
 @dataclass
 class Placer:
     parts: list
@@ -370,21 +438,29 @@ class Placer:
         return [(n, x + dx, y + dy) for (n, dx, dy) in g.pads if n]
 
     # -- cost ---------------------------------------------------------------
-    def _attach_cost(self, part, x, y, rot):
-        """Distance of each pad to the nearest placed pad on its net."""
-        cost = 0.0
-        for n, px, py in self.pad_positions(part, x, y, rot):
-            best = None
+    def _targets(self, part):
+        """{net: [(x, y) of placed pads on it]} for the nets of `part`, other parts only. The placed parts do not
+        move while one part looks for a spot, so this is computed once per search instead of once per candidate."""
+        out = {}
+        for n in {n for (n, _, _) in part.geo[part.rot].pads if n}:
+            pts = []
             for q in self.net_parts.get(n, ()):
                 if q is part or not q.placed:
                     continue
-                for (m, qx, qy) in self.pad_positions(q):
-                    if m == n:
-                        d = abs(px - qx) + abs(py - qy)
-                        if best is None or d < best:
-                            best = d
-            if best is not None:
-                cost += self.weight[n] * best
+                pts += [(qx, qy) for (m, qx, qy) in self.pad_positions(q) if m == n]
+            if pts:
+                out[n] = pts
+        return out
+
+    def _attach_cost(self, part, x, y, rot, targets=None):
+        """Distance of each pad to the nearest placed pad on its net."""
+        if targets is None:
+            targets = self._targets(part)
+        cost = 0.0
+        for n, px, py in self.pad_positions(part, x, y, rot):
+            pts = targets.get(n)
+            if pts:
+                cost += self.weight[n] * min(abs(px - qx) + abs(py - qy) for qx, qy in pts)
         return cost
 
     def hpwl(self, nets=None):
@@ -414,17 +490,13 @@ class Placer:
         best = None
         g = self.grid
         steps = int(radius / g)
-        cands = []
-        for i in range(-steps, steps + 1):
-            for j in range(-steps, steps + 1):
-                cands.append((cx + i * g, cy + j * g))
-        cands.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
-        for (x, y) in cands:
+        targets = self._targets(part)
+        for (x, y) in _rings(cx, cy, g, steps):
             x, y = round(x / g) * g, round(y / g) * g
             for rot in part.rots:
                 if not self._free(part, x, y, rot):
                     continue
-                c = self._attach_cost(part, x, y, rot) + 0.02 * (abs(x - cx) + abs(y - cy))
+                c = self._attach_cost(part, x, y, rot, targets) + 0.02 * (abs(x - cx) + abs(y - cy))
                 if best is None or c < best[0]:
                     best = (c, x, y, rot)
             if best is not None and abs(x - cx) + abs(y - cy) > best[0] + 15:
