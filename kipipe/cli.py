@@ -427,6 +427,21 @@ def cmd_routability(a):
     return 1 if r["over"] else 0
 
 
+def cmd_bench_place(a):
+    from . import benchplace as bp
+    rows = []
+    for b in a.boards:
+        r = bp.bench(b, iterations=a.iterations, seed=a.seed)
+        rows.append(r)
+        print(bp.table([r]).splitlines()[-1], flush=True)
+    print()
+    print(bp.table(rows))
+    if a.out:
+        bp.save(rows, a.out)
+        print(f"saved {a.out}")
+    return 0
+
+
 def cmd_usage(a):
     from .addons import usage
     s = usage.summary(a.days)
@@ -574,6 +589,13 @@ def main(argv=None):
     ro.add_argument("--json", action="store_true")
     ro.add_argument("--calibrate", action="store_true", help="set the threshold from your past runs")
     ro.set_defaults(fn=cmd_routability)
+
+    bp_ = sub.add_parser("bench-place", help="placement benchmark: re-place human-designed boards and compare (no model, no KiCad)")
+    bp_.add_argument("boards", nargs="+", help="routed .kicad_pcb files laid out by people")
+    bp_.add_argument("--iterations", type=int, default=3000)
+    bp_.add_argument("--seed", type=int, default=1)
+    bp_.add_argument("--out", help="write the scores as JSON")
+    bp_.set_defaults(fn=cmd_bench_place)
 
     us = sub.add_parser("usage", help="model calls, time and reported cost by step and model")
     us.add_argument("--days", type=int, default=30)

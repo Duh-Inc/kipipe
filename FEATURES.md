@@ -145,7 +145,7 @@ Run them alone: `kipipe check <job or spec.json>`.
 - Web app (`kipipe serve`): request panel, grouped tabs (Circuit, Board, Understand, Toolbox), stage dots,
   preflight page, guide, compare runs, fetch by link. **works / built**
 - CLI: `serve`, `run`, `reroute`, `revise`, `lib`, `parts`, `check`, `addon`, `block`, `project`, `rules`,
-  `usage`, `config`, `cache`, `routability`, `doctor`, `fetch-router`.
+  `usage`, `config`, `cache`, `routability`, `bench-place`, `doctor`, `fetch-router`.
 - Your own add-ons: drop a `.py` in `~/.local/share/kipipe/addons/`.
 - Tests: `python3 -m pytest tests -q`.
 
