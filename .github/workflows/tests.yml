@@ -39,3 +39,9 @@ jobs:
         run: python3 -m kipipe.cli fetch-router
       - name: Tests
         run: python3 -m pytest tests -q -ra
+      - name: ERC detail for a known fixture (diagnostic)
+        if: always()
+        run: |
+          python3 -m kipipe.cli run --spec tests/fixtures/specs/stack_base.json --flags ipc,pour --out /tmp/erc-diag > /tmp/erc-diag.log 2>&1 || true
+          f=$(find /tmp/erc-diag -name erc.json | head -1)
+          [ -n "$f" ] && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); [print(v['severity'], v['type'], '|', v['description'], '|', '; '.join(i.get('description','') for i in v.get('items',[]))) for s in d['sheets'] for v in s['violations'] if v['severity']=='error']" "$f" || tail -40 /tmp/erc-diag.log
