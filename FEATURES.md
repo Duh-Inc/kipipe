@@ -27,7 +27,8 @@ Status words:
 | Netlist cross-check (schematic matches spec) | works | |
 | ERC with explained messages | works | power-flag fix confirmed on KiCad 10, 2026-11-22 (was failing: see HANDOFF #4). 2026-11-23: added a `POWER_OR_PARTS` allow-list so a diode-OR of recognised power-path ICs (LM66100 and similar) isn't flagged as a driver conflict; two real regulators tied together still fail. 2026-12-08: a label on a net the spec gives exactly one pin is accepted (KiCad 9 calls it dangling; KiCad 10 does not); rules are in `pipeline.erc_downgrade`, tested without KiCad |
 | Board outline shapes (rect, rounded, circle, plus, hex, octagon, polygon) | works | |
-| Placer (floorplan regions, edge connectors, annealing) | works | |
+| Placer (floorplan regions, edge connectors, annealing) | works | 2026-12-08: 1.7 to 4x faster, identical placements; fails to fit the densest benchmark board (HackRF One) on its human outline |
+| Switching-regulator placement rules (inductor, diode, bootstrap and input caps next to their pins) | built | `placer.switcher_rules`; from the netlist, no datasheet needed; CI builds an LM2596 buck and checks the distances; not yet in a live run |
 | Floorplan review by the model (flag `review`) | works | 1 model call |
 | Routability estimate before routing (pin density, wiring vs capacity, ratsnest crossings, suggested size) | built | `routability.py`, no model; never stops the run. Threshold is an uncalibrated default until `kipipe routability --calibrate` has 4+ past runs with a failure. Tested on hand-written boards and on 9 outside boards (KiCad 5 to 9 files), not on a KiCad 10 pipeline run yet |
 | Placement benchmark against human layouts (`kipipe bench-place`) | built | re-places routed boards people designed and scores HPWL ratio and neighbour agreement; no model, no KiCad. First results in HANDOFF section 3 |

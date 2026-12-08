@@ -45,6 +45,11 @@ Built:
    fuzzy; must have a pad for every symbol pin; exactly one candidate). Both leave a warning saying what changed.
    One test runs against the real KiCad libraries in CI.
 4. `benchplace.py` + `kipipe bench-place`: placement benchmark against human layouts (results below).
+8. Problem 9 (switching regulators): `placer.switcher_rules` adds near rules from the netlist alone for ICs from
+   KiCad's `Regulator_Switching` library: inductor, diode and bootstrap cap next to the switch pad, input caps next
+   to the supply pin (3 mm pad to pad, +1.5 mm per extra part on a pad; designer rules win). `pcbgen` now keeps
+   each part's symbol from the netlist (it only kept footprint and value, so no symbol-based rule could work).
+   CI builds an LM2596 buck (`tests/fixtures/specs/buck_lm2596.json`) and measures the distances on the board.
 5. Placer speed: two changes with identical output (placements compared on three boards; a test compares the
    candidate order point for point): target pads gathered once per search, and candidate spots generated ring by
    ring. interf_u 75 s -> 19 s, pic_programmer 27 s -> 16 s on this workspace.
@@ -58,7 +63,19 @@ Built:
 **Placement benchmark, first results** (3000 iterations, seed 1; boards are not in the repo: KiCad demos from the
 KiCad source mirror, others from their GitHub repos). HPWL ratio below 1 = shorter estimated wiring than the human.
 
-BENCH_TABLE
+| board | parts | placed | HPWL human (mm) | kipipe (mm) | ratio | neighbours | notes |
+|---|---|---|---|---|---|---|---|
+| ecc83-pp (KiCad demo, tube amp) | 15 | 15 | 173 | 197 | 1.14 | 0.53 | through-hole, sparse |
+| pic_programmer (KiCad demo) | 63 | 63 | 1283 | 1293 | 1.01 | 0.28 | |
+| interf_u (KiCad demo) | 24 | 24 | 4176 | 3145 | 0.75 | 0.40 | few parts, many pins |
+| kit-dev-coldfire (KiCad demo) | 160 | 160 | 7648 | 6174 | 0.81 | 0.17 | 4 layers; 14 parts on the bottom placed on top |
+| mch2022 badge | 233 | 233 | 4442 | 4408 | 0.99 | 0.13 | 218 parts on the bottom, all placed on top |
+| HackRF One | 437 | **404** | 7160 | - | - | 0.09 | **failed: no room for 33 parts** on the human's 120 x 75 mm outline |
+| Ferris keyboard | 95 | 95 | 2610 | 1672 | 0.64 | 0.43 | meaningless: key positions are set by fingers, not wiring |
+
+The HackRF result is the most useful one: on a dense 4-layer board the placer cannot pack as tightly as a
+person (0.5 mm clearance plus escape halos around many-pin parts, top side only). Two directions, for Ben to
+weigh: a tighter clearance mode for dense boards, and two-sided placement (5.5).
 
 How to read it: kipipe's placer gets shorter estimated wiring than people on most boards, and groups parts very
 differently (neighbour agreement 0.2 to 0.5). Shorter is not better by itself: people spread parts for heat,
@@ -231,7 +248,7 @@ Each has where to look and what I would try. Two are now fixed (marked below); t
    Run two or three reads at once in `pipeline.read_datasheets`; keep the log readable by prefixing lines.
 8. **Preflight symbol matching is by name.** Ordering codes map to the nearest family name and are flagged
    "check the variant". A better match would compare pin count with the datasheet record when one exists.
-9. **Placement knows nothing about switching regulators.** A buck converter gets a valid netlist and a poor
+9. **Placement knows nothing about switching regulators.** PARTLY DONE 2026-12-08 (0b item 8): rules from the netlist are built; datasheet `layout_notes` are still unused. A buck converter gets a valid netlist and a poor
    layout. Records have `layout_notes`; turning the common ones (input cap, inductor and diode next to the switch
    pin) into `near` rules in the floorplan would be deterministic.
 10. **Occasional single unrouted net** on boards with wide power tracks and through-hole parts. Not investigated.
