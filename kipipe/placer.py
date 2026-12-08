@@ -370,21 +370,29 @@ class Placer:
         return [(n, x + dx, y + dy) for (n, dx, dy) in g.pads if n]
 
     # -- cost ---------------------------------------------------------------
-    def _attach_cost(self, part, x, y, rot):
-        """Distance of each pad to the nearest placed pad on its net."""
-        cost = 0.0
-        for n, px, py in self.pad_positions(part, x, y, rot):
-            best = None
+    def _targets(self, part):
+        """{net: [(x, y) of placed pads on it]} for the nets of `part`, other parts only. The placed parts do not
+        move while one part looks for a spot, so this is computed once per search instead of once per candidate."""
+        out = {}
+        for n in {n for (n, _, _) in part.geo[part.rot].pads if n}:
+            pts = []
             for q in self.net_parts.get(n, ()):
                 if q is part or not q.placed:
                     continue
-                for (m, qx, qy) in self.pad_positions(q):
-                    if m == n:
-                        d = abs(px - qx) + abs(py - qy)
-                        if best is None or d < best:
-                            best = d
-            if best is not None:
-                cost += self.weight[n] * best
+                pts += [(qx, qy) for (m, qx, qy) in self.pad_positions(q) if m == n]
+            if pts:
+                out[n] = pts
+        return out
+
+    def _attach_cost(self, part, x, y, rot, targets=None):
+        """Distance of each pad to the nearest placed pad on its net."""
+        if targets is None:
+            targets = self._targets(part)
+        cost = 0.0
+        for n, px, py in self.pad_positions(part, x, y, rot):
+            pts = targets.get(n)
+            if pts:
+                cost += self.weight[n] * min(abs(px - qx) + abs(py - qy) for qx, qy in pts)
         return cost
 
     def hpwl(self, nets=None):
@@ -419,12 +427,13 @@ class Placer:
             for j in range(-steps, steps + 1):
                 cands.append((cx + i * g, cy + j * g))
         cands.sort(key=lambda c: abs(c[0] - cx) + abs(c[1] - cy))
+        targets = self._targets(part)
         for (x, y) in cands:
             x, y = round(x / g) * g, round(y / g) * g
             for rot in part.rots:
                 if not self._free(part, x, y, rot):
                     continue
-                c = self._attach_cost(part, x, y, rot) + 0.02 * (abs(x - cx) + abs(y - cy))
+                c = self._attach_cost(part, x, y, rot, targets) + 0.02 * (abs(x - cx) + abs(y - cy))
                 if best is None or c < best[0]:
                     best = (c, x, y, rot)
             if best is not None and abs(x - cx) + abs(y - cy) > best[0] + 15:
